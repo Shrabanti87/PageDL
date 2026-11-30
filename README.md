@@ -85,8 +85,18 @@ because LLM gene lists can be small or incomplete.
 Install PageDL from GitHub:
 
 ```r
-install.packages("remotes")
-remotes::install_github("Shrabanti87/PageDL@main")
+if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes")
+remotes::install_github("Shrabanti87/PageDL@main", upgrade = "never")
+```
+
+If the GitHub API returns HTTP 401 and you already have PageDL's R dependencies
+installed, use the public source archive:
+
+```r
+archive <- tempfile(fileext = ".tar.gz")
+url <- "https://github.com/Shrabanti87/PageDL/archive/refs/heads/main.tar.gz"
+stopifnot(download.file(url, archive, mode = "wb") == 0L)
+install.packages(archive, repos = NULL, type = "source")
 ```
 
 Install from a local checkout:
@@ -107,6 +117,67 @@ Check model backend versions:
 ```r
 pagedl_model_info()
 ```
+
+## Quick Start: Reproduce the Binary Example
+
+This example uses the bundled protein data and two fixed pathways. It runs
+three repeats of 3-fold CV, then evaluates the combined pathway models on the
+separate bundled test set. It does not use an LLM or require an API key.
+
+```r
+library(PageDL)
+packageVersion("PageDL")
+data(pagedl_example)
+data(pagedl_test_example)
+
+x <- pagedl_example$data_to_pass
+y <- pagedl_example$outcome
+pathways <- pagedl_example$pathways[c("akt", "complement")]
+models <- c("RF", "EN")
+
+# 1. Per-pathway AUC and SP95
+set.seed(1)
+path_res <- pathway_select(
+  outcome.type = "binary", outcome = y, data = x, features = pathways,
+  models.indiv = models, iter = 3, num.folds = 3,
+  ensemble = TRUE, models.ens = "EN"
+)
+print(round(path_res$auc, 3))
+print(round(path_res$SP.95, 3))
+
+# 2. Training CV with both pathways, one row per ensemble model
+set.seed(1)
+train_res <- Train_perform_CV(
+  outcome.type = "binary", outcome = y, train_data = x, features = pathways,
+  models.indiv = models, iter = 3, num.folds = 3,
+  ensemble = TRUE, models.ens = "EN"
+)
+print(train_res[, c("model", "auc", "sp95")], row.names = FALSE)
+
+# 3. Independent test with both pathways, one row per ensemble model
+set.seed(1)
+test_res <- Test_perform(
+  outcome.type = "binary", outcome = y, train_data = x, features = pathways,
+  test_data = pagedl_test_example$test_data,
+  test_outcome = pagedl_test_example$test_outcome,
+  models.indiv = models, ensemble = TRUE, models.ens = "EN"
+)
+print(test_res[, c("model", "auc", "sp95")], row.names = FALSE)
+```
+
+Reference results from PageDL 0.0.5, rounded to three decimals:
+
+| Evaluation | Model | AUC | SP95 |
+| --- | --- | ---: | ---: |
+| Training CV | `EN.ens` | 0.874 | 0.478 |
+| Training CV | `Weighted` | 0.852 | 0.522 |
+| Training CV | `Simple` | 0.874 | 0.435 |
+| Independent test | `EN.ens` | 0.827 | 0.000 |
+| Independent test | `WeightedAvg` | 0.792 | 0.000 |
+| Independent test | `SimpleAvg` | 0.822 | 0.143 |
+
+SP95 is sensitivity at 95% specificity. Results can vary with R and model
+backend versions. Run `pagedl_model_info()` to record your backend versions.
 
 ## Main Functions
 
