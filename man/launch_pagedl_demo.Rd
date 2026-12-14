@@ -14,9 +14,11 @@ launch_pagedl_demo(...)
 Invisibly returns the result of \code{shiny::runApp()}.
 }
 \description{
-Opens a lightweight Shiny application for demonstrating PageDL on the
-bundled \code{pagedl_example} dataset. The app is intended for teaching and
-collaborator walkthroughs, not for long production analyses.
+Opens a lightweight Shiny application with standalone literature
+curation for any disease and outcome, and a separate prediction
+walkthrough using the bundled \code{pagedl_example} dataset. Standalone
+curation requires an LLM provider but does not filter genes against
+the example data. The app is not intended for long production analyses.
 }
 \examples{
 \dontrun{

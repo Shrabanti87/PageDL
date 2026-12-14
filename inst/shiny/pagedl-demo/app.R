@@ -13,7 +13,7 @@ default_test_outcome_file <- system.file("extdata", "outcome_binary_Test.csv", p
 
 available_models <- c("XG", "RF", "EN", "GB", "KNN", "SVM", "NB", "DCT", "NN", "ADB", "MB")
 
-code_block <- function(...) paste(..., collapse = "\n")
+code_block <- function(...) paste(unlist(list(...), use.names = FALSE), collapse = "\n")
 
 read_demo_csv <- function(path, reference_cols = NULL, outcome_samples = NULL) {
   x <- read.csv(path, check.names = FALSE, stringsAsFactors = FALSE)
@@ -95,12 +95,48 @@ ui <- fluidPage(
   div(
     class = "title-panel",
     h2("PageDL Demo"),
-    p("Celltype-aware stacked pathway-guided ensemble prediction on a bundled toy dataset.")
+    p("Literature curation and pathway-guided prediction.")
   ),
   sidebarLayout(
     sidebarPanel(
       width = 3,
-      h4("Demo Controls"),
+      h4("Standalone Literature Demo"),
+      selectInput(
+        "llm_demo_mode",
+        "Literature Demo Mode",
+        choices = c("Curate signatures" = "curate", "Score selected pathways" = "prior"),
+        selected = "curate"
+      ),
+      textInput("disease", "Disease", placeholder = "e.g., atopic dermatitis"),
+      textInput("outcome_context", "Outcome Context", placeholder = "e.g., diagnosis by age 12 months"),
+      selectInput(
+        "llm_prior_method",
+        "Literature Prior Method",
+        choices = c("pubmed_count", "pubtator", "llm", "hybrid"),
+        selected = "pubmed_count"
+      ),
+      selectInput(
+        "llm_provider_ui",
+        "LLM Provider",
+        choices = c("OpenAI" = "openai", "Ollama/local" = "ollama"),
+        selected = "ollama"
+      ),
+      conditionalPanel(
+        "input.llm_provider_ui === 'openai'",
+        textInput("llm_model", "LLM Model", value = "gpt-4o-mini")
+      ),
+      conditionalPanel(
+        "input.llm_provider_ui === 'ollama'",
+        textInput("ollama_model", "Ollama Model", value = "qwen2.5:7b"),
+        textInput("ollama_url", "Ollama URL", value = "http://localhost:11434")
+      ),
+      checkboxInput("llm_pubmed", "Use PubMed Abstract Context", value = FALSE),
+      numericInput("llm_pubmed_max", "PubMed Records", value = 5, min = 1, max = 20, step = 1),
+      numericInput("llm_min_genes", "Min Curated Genes", value = 5, min = 1, max = 50, step = 1),
+      textInput("llm_email", "NCBI Email", value = ""),
+      actionButton("run_llm_demo", "Run LLM Signature Demo"),
+      hr(),
+      h4("Ovarian Prediction Example"),
       selectInput(
         "pathways",
         "Pathways",
@@ -129,12 +165,10 @@ ui <- fluidPage(
       checkboxInput("parallel_iter", "Parallelize Iterations", value = FALSE),
       numericInput("workers", "Workers", value = min(2, future::availableCores()),
                    min = 1, max = max(1, future::availableCores()), step = 1),
-      hr(),
-      h4("Literature Priors"),
       selectInput(
         "llm_mode",
         "Pathway LLM Mode",
-        choices = c("none", "prior", "curate", "both"),
+        choices = c("none", "prior", "curate"),
         selected = "none"
       ),
       selectInput(
@@ -143,28 +177,6 @@ ui <- fluidPage(
         choices = c("none", "pubmed_count", "pubtator", "llm", "hybrid"),
         selected = "none"
       ),
-      selectInput(
-        "llm_prior_method",
-        "Pathway Prior Method",
-        choices = c("pubmed_count", "pubtator", "llm", "hybrid"),
-        selected = "pubmed_count"
-      ),
-      textInput("disease", "Disease", value = "high-grade serous ovarian cancer"),
-      textInput("outcome_context", "Outcome Context", value = "platinum resistance"),
-      selectInput(
-        "llm_provider_ui",
-        "LLM Provider",
-        choices = c("OpenAI" = "openai", "Ollama/local" = "ollama"),
-        selected = "ollama"
-      ),
-      textInput("llm_model", "LLM Model", value = "gpt-4o-mini"),
-      textInput("ollama_model", "Ollama Model", value = "qwen2.5:7b"),
-      textInput("ollama_url", "Ollama URL", value = "http://localhost:11434"),
-      checkboxInput("llm_pubmed", "Use PubMed Abstract Context", value = FALSE),
-      numericInput("llm_pubmed_max", "PubMed Records", value = 5, min = 1, max = 20, step = 1),
-      numericInput("llm_min_genes", "Min Curated Genes", value = 5, min = 1, max = 50, step = 1),
-      textInput("llm_email", "NCBI Email", value = ""),
-      actionButton("run_llm_demo", "Run LLM Signature Demo"),
       fileInput("test_data_file", "Replace Test Data CSV", accept = c(".csv")),
       fileInput("test_outcome_file", "Replace Test Outcome CSV", accept = c(".csv")),
       actionButton("run_pathway", "Run Pathway Selection", class = "btn-primary"),
@@ -178,6 +190,7 @@ ui <- fluidPage(
     mainPanel(
       width = 9,
       tabsetPanel(
+        id = "demo_tabs",
         tabPanel(
           "Overview",
           div(
@@ -201,22 +214,21 @@ ui <- fluidPage(
           "Pathway Selection",
           div(class = "pagedl-card", h4("AUC / Primary Metric"), DTOutput("path_auc")),
           div(class = "pagedl-card", h4("Sensitivity At 95% Specificity"), DTOutput("path_sp95")),
-          div(class = "pagedl-card", h4("Pathway Scatter"), plotOutput("path_plot", height = 560))
+          div(class = "pagedl-card", h4("Pathway Scatter"), plotOutput("path_plot", height = 560)),
+          div(class = "pagedl-card", h4("Pathway Literature Evidence"), DTOutput("llm_evidence")),
+          div(class = "pagedl-card", h4("Pathway Prior Weights"), DTOutput("llm_prior"))
         ),
         tabPanel(
           "Gene Selection",
           div(class = "pagedl-card", h4("Selected Genes"), DTOutput("gene_selected")),
           div(class = "pagedl-card", h4("Gene Ranking"), DTOutput("gene_ranking")),
-          div(class = "pagedl-card", h4("Gene Stability Plot"), plotOutput("gene_plot", height = 560))
+          div(class = "pagedl-card", h4("Gene Stability Plot"), plotOutput("gene_plot", height = 560)),
+          div(class = "pagedl-card", h4("Gene Prior Columns"), DTOutput("gene_prior_table"))
         ),
         tabPanel(
           "Literature Priors",
-          div(class = "pagedl-card", h4("Direct llm_literature_signatures() Evidence"), DTOutput("llm_demo_evidence")),
-          div(class = "pagedl-card", h4("Direct llm_literature_signatures() Priors"), DTOutput("llm_demo_prior")),
-          div(class = "pagedl-card", h4("Direct llm_literature_signatures() Curated Signatures"), DTOutput("llm_demo_signatures")),
-          div(class = "pagedl-card", h4("Pathway LLM / Literature Evidence"), DTOutput("llm_evidence")),
-          div(class = "pagedl-card", h4("Pathway Prior Weights"), DTOutput("llm_prior")),
-          div(class = "pagedl-card", h4("Gene Prior Columns"), DTOutput("gene_prior_table"))
+          div(class = "pagedl-card", uiOutput("llm_demo_primary")),
+          div(class = "pagedl-card", h4("Literature Demo Evidence"), DTOutput("llm_demo_evidence"))
         ),
         tabPanel(
           "Train CV",
@@ -265,6 +277,7 @@ server <- function(input, output, session) {
 
   llm_settings <- reactive({
     ollama_fn <- NULL
+    endpoint <- NULL
     provider <- input$llm_provider_ui %||% "openai"
     model <- input$llm_model %||% "gpt-4o-mini"
     if (identical(provider, "ollama")) {
@@ -303,17 +316,18 @@ server <- function(input, output, session) {
           stop(msg, call. = FALSE)
         }
         parsed <- httr2::resp_body_json(resp, simplifyVector = TRUE)
-        parsed$response %||% ""
+        if (is.null(parsed$response)) "" else parsed$response
       }
     }
     list(
       provider = provider,
       model = model,
       fn = ollama_fn,
-      disease = input$disease,
-      outcome.context = input$outcome_context,
+      endpoint = endpoint,
+      disease = trimws(input$disease %||% ""),
+      outcome.context = trimws(input$outcome_context %||% ""),
       pubmed = isTRUE(input$llm_pubmed),
-      pubmed.max = input$llm_pubmed_max,
+      pubmed.max = input$llm_pubmed_max %||% 5,
       email = if (nzchar(input$llm_email %||% "")) input$llm_email else NULL
     )
   })
@@ -323,10 +337,7 @@ server <- function(input, output, session) {
     if (!length(models)) "DCT" else models
   })
 
-  llm_mode_for_direct_demo <- reactive({
-    mode <- input$llm_mode %||% "prior"
-    if (identical(mode, "none")) "prior" else mode
-  })
+  literature_demo_mode <- reactive(input$llm_demo_mode %||% "curate")
 
   test_files <- reactive({
     data_path <- if (!is.null(input$test_data_file)) input$test_data_file$datapath else default_test_data_file
@@ -420,47 +431,66 @@ server <- function(input, output, session) {
     plot_pathway_selection(pathway_result(), outcome.type = "binary", label.top = 6)
   })
 
+  observeEvent(input$run_llm_demo, {
+    updateTabsetPanel(session, "demo_tabs", selected = "Literature Priors")
+  })
+
   llm_demo_result <- eventReactive(input$run_llm_demo, {
     settings <- llm_settings()
-    withProgress(message = "Running llm_literature_signatures()", value = 0.2, {
+    validate(
+      need(nzchar(settings$disease), "Enter a disease."),
+      need(nzchar(settings$outcome.context), "Enter an outcome context.")
+    )
+    mode <- literature_demo_mode()
+    score_pathways <- identical(mode, "prior")
+    if (score_pathways) {
+      validate(need(length(input$pathways) > 0, "Select at least one example pathway to score."))
+    }
+    min_genes <- input$llm_min_genes %||% 5
+    result <- withProgress(message = "Running literature demo", value = 0.2, {
       PageDL::llm_literature_signatures(
         disease = settings$disease,
         outcome.context = settings$outcome.context,
-        features = selected_features(),
-        mode = llm_mode_for_direct_demo(),
+        features = if (score_pathways) selected_features() else NULL,
+        mode = mode,
         provider = settings$provider,
         model = settings$model,
         llm.fn = settings$fn,
         pubmed = settings$pubmed,
         pubmed.max = settings$pubmed.max,
         email = settings$email,
-        valid.genes = colnames(demo_data),
-        min.genes = input$llm_min_genes,
-        prior.method = input$llm_prior_method,
+        valid.genes = if (score_pathways) colnames(demo_data) else NULL,
+        min.genes = min_genes,
+        prior.method = input$llm_prior_method %||% "pubmed_count",
         temperature = NULL
       )
     })
+    result$demo.mode <- mode
+    result$demo.min.genes <- min_genes
+    result$demo.pubmed <- settings$pubmed
+    result
+  })
+
+  output$llm_demo_primary <- renderUI({
+    if (identical(llm_demo_result()$demo.mode, "prior")) {
+      tagList(h4("Selected Pathway Priors"), DTOutput("llm_demo_prior"))
+    } else {
+      tagList(h4("Curated Signatures"), DTOutput("llm_demo_signatures"))
+    }
   })
 
   output$llm_demo_evidence <- renderDT({
-    req(llm_demo_result())
-    ev <- llm_demo_result()$evidence
+    result <- llm_demo_result()
+    ev <- result$evidence
     if (is.null(ev) || !nrow(ev)) {
-      ev <- llm_demo_result()$raw.signatures
-      if (!is.null(ev) && nrow(ev)) {
-        ev$note <- paste0("Shown from raw LLM output; filtered results may be empty because Min Curated Genes = ",
-                          input$llm_min_genes, ".")
-      } else {
-        ev <- llm_demo_result()$raw.signatures.all
-        if (!is.null(ev) && nrow(ev)) {
-          ev$status <- paste0("Below Min Curated Genes = ", input$llm_min_genes,
-                              "; not printed as a curated pathway and not used.")
-        } else {
-          ev <- data.frame(
-            note = "No parseable LLM signatures were returned.",
-            stringsAsFactors = FALSE
-          )
-        }
+      ev <- data.frame(note = "No literature evidence was returned.")
+    } else if (identical(result$demo.mode, "curate")) {
+      ev$retained <- ev$pathway %in% names(result$literature.features)
+      ev$genes <- ev$mapped.genes
+      ev <- ev[, c("pathway", "n.genes", "genes", "retained", "prior", "llm.score",
+                   "pubmed.count", "pubmed.score", "pubtator.score", "pmids", "rationale")]
+      if (isTRUE(result$demo.pubmed) && !nrow(result$pubmed.records)) {
+        ev$note <- "No PubMed abstracts were retrieved for this run."
       }
     }
     numeric_cols <- vapply(ev, is.numeric, logical(1))
@@ -469,14 +499,9 @@ server <- function(input, output, session) {
   })
 
   output$llm_demo_prior <- renderDT({
-    req(llm_demo_result())
-    if (identical(llm_mode_for_direct_demo(), "curate")) {
-      return(datatable(
-        data.frame(note = "Curate mode returns new literature signatures only; it does not print or score prior pathways."),
-        options = list(dom = "t")
-      ))
-    }
-    prior <- llm_demo_result()$pathway.prior
+    result <- llm_demo_result()
+    req(identical(result$demo.mode, "prior"))
+    prior <- result$pathway.prior
     tab <- if (length(prior) > 0) {
       data.frame(pathway = names(prior), prior = as.numeric(prior),
                  stringsAsFactors = FALSE)
@@ -489,18 +514,21 @@ server <- function(input, output, session) {
   })
 
   output$llm_demo_signatures <- renderDT({
-    req(llm_demo_result())
-    sigs <- llm_demo_result()$literature.features
+    result <- llm_demo_result()
+    req(identical(result$demo.mode, "curate"))
+    sigs <- result$literature.features
     tab <- if (length(sigs) > 0) {
       data.frame(
         signature = names(sigs),
         n.genes = lengths(sigs),
         genes = vapply(sigs, paste, collapse = ", ", FUN.VALUE = character(1)),
+        prior = round(unname(result$pathway.prior[names(sigs)]), 3),
+        pmids = result$evidence$pmids[match(names(sigs), result$evidence$pathway)],
         stringsAsFactors = FALSE
       )
     } else {
-      data.frame(signature = character(0), n.genes = integer(0),
-                 genes = character(0), stringsAsFactors = FALSE)
+      data.frame(note = paste("No curated signature met the minimum of",
+                              result$demo.min.genes, "genes."))
     }
     datatable(tab, options = list(pageLength = 8, scrollX = TRUE))
   })
@@ -713,25 +741,38 @@ server <- function(input, output, session) {
   })
 
   output$llm_demo_code <- renderText({
-    tail_lines <- if (identical(llm_mode_for_direct_demo(), "curate")) {
-      c("llm_res$evidence", "llm_res$literature.features")
-    } else {
-      c("llm_res$evidence", "llm_res$pathway.prior", "llm_res$literature.features")
-    }
+    settings <- llm_settings()
+    mode <- literature_demo_mode()
+    score_pathways <- identical(mode, "prior")
+    use_ollama <- is.function(settings$fn)
     code_block(
-      "llm_res <- llm_literature_signatures(",
-      paste0("  disease = ", shQuote(input$disease), ","),
-      paste0("  outcome.context = ", shQuote(input$outcome_context), ","),
-      paste0("  features = pagedl_example$pathways[c(",
-             paste(shQuote(input$pathways), collapse = ", "), ")],"),
-      paste0("  mode = ", shQuote(llm_mode_for_direct_demo()), ","),
-      paste0("  prior.method = ", shQuote(input$llm_prior_method), ","),
-      paste0("  min.genes = ", input$llm_min_genes, ","),
-      paste0("  pubmed = ", isTRUE(input$llm_pubmed), ","),
-      paste0("  pubmed.max = ", input$llm_pubmed_max),
+      if (score_pathways) c('data("pagedl_example", package = "PageDL")', ""),
+      if (use_ollama) c(
+        paste0("endpoint <- ", deparse1(settings$endpoint)),
+        paste0("model <- ", deparse1(settings$model)),
+        paste0("ollama_llm <- ", paste(deparse(settings$fn), collapse = "\n")),
+        ""
+      ),
+      "llm_res <- PageDL::llm_literature_signatures(",
+      paste0("  disease = ", deparse1(settings$disease), ","),
+      paste0("  outcome.context = ", deparse1(settings$outcome.context), ","),
+      if (score_pathways) paste0("  features = pagedl_example$pathways[",
+                                 deparse1(input$pathways), "],") else "  features = NULL,",
+      if (score_pathways) "  valid.genes = colnames(pagedl_example$data_to_pass)," else "  valid.genes = NULL,",
+      paste0("  mode = ", deparse1(mode), ","),
+      paste0("  provider = ", deparse1(settings$provider), ","),
+      paste0("  model = ", deparse1(settings$model), ","),
+      if (use_ollama) "  llm.fn = ollama_llm,",
+      paste0("  prior.method = ", deparse1(input$llm_prior_method %||% "pubmed_count"), ","),
+      paste0("  min.genes = ", input$llm_min_genes %||% 5, ","),
+      paste0("  pubmed = ", settings$pubmed, ","),
+      paste0("  pubmed.max = ", settings$pubmed.max, ","),
+      paste0("  email = ", deparse1(settings$email), ","),
+      "  temperature = NULL",
       ")",
       "",
-      tail_lines
+      "llm_res$evidence",
+      if (score_pathways) "llm_res$pathway.prior" else "llm_res$literature.features"
     )
   })
 

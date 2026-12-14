@@ -792,7 +792,22 @@ library(PageDL)
 launch_pagedl_demo()
 ```
 
-The app demonstrates pathway selection, gene selection, training/test
-performance, plots, LLM/PubMed/PubTator priors, and the R code used for each
-run. It is intended for small examples. Use R scripts or HPC/server jobs for
-large analyses.
+**Curate signatures for a new disease.** In **Standalone Literature Demo**,
+leave **Literature Demo Mode** set to **Curate signatures** and enter a
+**Disease** and **Outcome Context**. For example, enter `atopic dermatitis or
+food allergy` and `first diagnosis in the first year of life`. Choose a
+configured LLM provider (Ollama or OpenAI) and check **Use PubMed Abstract
+Context** to retrieve abstracts online. Then click **Run LLM Signature
+Demo**. The app shows the proposed signatures, gene lists, prior scores and
+reported PMIDs. Verify the proposed gene lists and citations against the
+papers before modeling.
+
+Standalone curation does not use the ovarian dataset, selected pathways,
+or any assay-specific gene filter. **Min Curated Genes** still applies to the
+unique gene symbols in each signature. **Score selected pathways** is a
+separate literature mode that uses the pathways selected in the ovarian
+example. Both literature modes run without training a prediction model.
+
+The **Ovarian Prediction Example** separately demonstrates pathway and
+gene selection, training and independent test performance, and plots.
+Use R scripts or HPC/server jobs for large analyses.

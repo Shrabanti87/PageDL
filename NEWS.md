@@ -1,3 +1,9 @@
+# PageDL 0.0.6
+
+- Separates standalone Shiny literature curation for user-entered diseases
+  and outcomes from the bundled ovarian prediction example. Curation does
+  not require pathway selection or use the example dataset's gene filter.
+
 # PageDL 0.0.5
 
 - Renames the model and demo helpers to `pagedl_model_info()` and
